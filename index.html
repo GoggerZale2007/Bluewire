@@ -635,6 +635,7 @@ const renderRealGoogleLoginPage=()=>{
   return `<div style="padding:18px 14px 28px;font-family:Roboto,system-ui,sans-serif">
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px">${gLogo(30)}<div style="font-size:20px;font-weight:500">Google Account</div></div>
     ${accs?`<div class="sec" style="margin:0 4px 8px">Accounts on this device</div>${accs}`:'<p style="color:var(--tx2);font-size:13.5px;margin:0 4px 14px">No account signed in yet.</p>'}
+    <div id="acgate"></div>
     <button class="btn" id="gsign" style="width:100%;background:#1a73e8;color:#fff;padding:13px;margin:10px 0 8px">${g.list.length?'Add another Google account':'Sign in with Google'}</button>
     <button class="btn" id="gredir" style="width:100%;background:var(--sf);color:var(--tx);padding:12px;margin:0 0 8px">Sign in without a popup</button>
     <div style="font-size:12px;color:var(--tx2);margin:6px 4px 4px">Return address (must match Authorized redirect URIs exactly)</div>
@@ -652,14 +653,15 @@ const renderRealGoogleLoginPage=()=>{
 };
 const bindGoogle=c=>{
   const q=x=>c.querySelector(x);
-  q('#gsign').onclick=gSignIn;
-  q('#gredir').onclick=gRedirect;
+  q('#gsign').onclick=()=>accRun(gSignIn);
+  q('#gredir').onclick=()=>accRun(gRedirect);
   q('#gru').value=store('gruri')||RU();q('#gru').onchange=e=>{const v=e.target.value.trim();store('gruri',v||null);if(!v)e.target.value=RU();toast('Return address saved')};
   q('#gchoose').onclick=()=>{const gu='https://accounts.google.com/AccountChooser?continue='+encodeURIComponent('https://myaccount.google.com/');gLoadOn('Opening Google in a new tab…');clearTimeout(window.__stk);window.__stk=setTimeout(()=>{if(document.querySelector('.gload')){gLoadOff();showStuck(gu)}},5000);const dn=()=>gLoadOff();window.addEventListener('blur',dn,{once:true});document.addEventListener('visibilitychange',dn,{once:true});ext(gu);window.addEventListener('focus',()=>{const i=c.isConnected&&c.querySelector('#gem');if(i){i.scrollIntoView({block:'center'});i.focus();toast('Enter the account you picked to finish')}},{once:true})};
   q('#gadd').onclick=()=>{const v=q('#gem').value.trim();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v))return toast('Enter a valid email');const g=GA();let i=g.list.findIndex(a=>a.email===v);if(i<0){g.list.push({sub:'m:'+v,name:v.split('@')[0],email:v,picture:'',verified:0});i=g.list.length-1}g.cur=i;GSET(g);refreshG()};
   q('#gcs').onclick=()=>{const v=q('#gci').value.trim();store('gcid',v||null);toast(v?'Client ID saved':'Client ID removed');if(v)loadGSI().catch(()=>{});refreshG()};
   c.querySelectorAll('[data-gu]').forEach(b=>b.onclick=()=>{const g=GA();g.cur=+b.dataset.gu;GSET(g);refreshG()});
   c.querySelectorAll('[data-gr]').forEach(b=>b.onclick=()=>{const g=GA(),i=+b.dataset.gr;g.list.splice(i,1);if(i<g.cur)g.cur--;g.cur=Math.min(g.cur,g.list.length-1);GSET(g);refreshG()});
+  accGate(c);
   if((store('gcid')||DEFAULT_CID)&&!needsWeb())loadGSI().catch(()=>{});
 };
 const tabEl=t=>{if(!t.c){t.c=document.createElement('div');t.c.style.cssText='position:absolute;inset:0;overflow:auto';C.append(t.c)}[...C.children].forEach(x=>x.style.display=x===t.c?'':'none');return t.c};
@@ -1032,6 +1034,100 @@ document.addEventListener('click',e=>{const b=e.target.closest('.tabs button');i
 function hg2fill(){const h=$('#hg2');h.innerHTML='';ORDER.filter(k=>k.startsWith('x_')).forEach(k=>h.append(mk(k)));if(!h.children.length)h.innerHTML='<div style="grid-column:1/-1;text-align:center;padding:40px 16px;font-size:14px;text-shadow:0 1px 3px #0006">Apps you install from the Play Store appear here</div>'}
 const pgr=$('#pg'),dts=[...document.querySelectorAll('#dots i')];pgr.onscroll=()=>{const n=Math.round(pgr.scrollLeft/pgr.clientWidth);dts.forEach((d,j)=>d.classList.toggle('on',j==n))};dts.forEach((d,j)=>d.onclick=()=>pgr.scrollTo({left:j*pgr.clientWidth}));hg2fill();
 Object.assign(IC,{weather:'<path d="M8 4.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7zM7.2 1h1.6v2.2H7.2zM1 7.2h2.2v1.6H1zM2.6 2.6l1.1-1.1 1.5 1.5-1.1 1.1zM12.4 1.5l1.1 1.1-1.5 1.5-1.1-1.1zM17.5 20H11a4 4 0 0 1-.6-7.96A5 5 0 0 1 20 13.5 3.3 3.3 0 0 1 17.5 20z"/>'});
+/* ---------- Access Requests ---------- */
+/* 1) Create a Firebase project + Realtime Database, then paste its URL here, e.g. 'https://my-project-default-rtdb.firebaseio.com'. Empty = local-only demo mode. */
+const FB_URL='';
+const ADMIN_SHA='ae0f06d75b593f0b780bc40edde775b91046ff11718be7c7d5dab1d907cbb3a9';
+const IDRE=/^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{1,10}$/;
+const nid=s=>String(s||'').trim().toUpperCase();
+const devId=()=>{let d=store('rqdev');if(!d){d=Math.random().toString(36).slice(2,14)+Date.now().toString(36);store('rqdev',d)}return d};
+const RQ=(()=>{const base=FB_URL.replace(/\/+$/,''),loc=()=>store('rq_local')||{};
+const call=async(p,m,b)=>{const r=await fetch(base+p+'.json',{method:m||'GET',headers:b?{'Content-Type':'application/json'}:undefined,body:b?JSON.stringify(b):undefined});if(!r.ok)throw new Error('Database error '+r.status);return r.json()};
+return{live:!!base,
+all:async()=>base?(await call('/requests'))||{}:loc(),
+get:async id=>base?await call('/requests/'+id):(loc()[id]||null),
+put:async(id,v)=>{if(base)return call('/requests/'+id,'PUT',v);const L=loc();L[id]=v;store('rq_local',L)},
+patch:async(id,v)=>{if(base)return call('/requests/'+id,'PATCH',v);const L=loc();L[id]=Object.assign({},L[id],v);store('rq_local',L)},
+del:async id=>{if(base)return call('/requests/'+id,'DELETE');const L=loc();delete L[id];store('rq_local',L)}}})();
+const RQA={ok:false};
+const accRun=fn=>{if(RQA.ok)return fn();toast('Google sign-in is locked. Send an access request first.');const g=document.querySelector('#acgate');if(g)g.scrollIntoView({block:'center',behavior:'smooth'})};
+const accGate=async c=>{
+  const box=c.querySelector('#acgate');if(!box)return;
+  const dim=ok=>['#gsign','#gredir'].forEach(s=>{const b=c.querySelector(s);if(b)b.style.opacity=ok?'':'.45'});
+  const card=h=>box.innerHTML=`<div style="background:var(--sf);border-radius:22px;padding:16px;margin:0 0 12px;font-size:13.5px;line-height:1.5">${h}</div>`;
+  const bt='padding:10px 16px;font-size:13px;flex:1';
+  RQA.ok=false;dim(false);
+  const rid=store('rqid');let r=null,err=0;
+  if(rid){card('Checking access…');try{r=await RQ.get(rid)}catch(e){err=1}}
+  if(!c.isConnected||!box.isConnected)return;
+  if(r&&r.dev&&r.dev!==devId())r=null;
+  if(rid&&!err&&!r)store('rqid',null);
+  if(err){card(`Couldn't check your request. Check your connection.<div style="margin-top:10px"><button class="btn" id="acre" style="${bt};width:100%">Retry</button></div>`);box.querySelector('#acre').onclick=()=>accGate(c);return}
+  if(r&&r.status==='approved'){RQA.ok=true;RQA.v=true;store('rqok',Date.now());RQA.cb&&RQA.cb();dim(true);card(`<div style="display:flex;align-items:center;gap:8px;font-weight:500;color:#1e8e3e">✓ Access approved</div><div style="color:var(--tx2);margin-top:4px">ID <b style="font-family:monospace">${E(rid)}</b> · Google sign-in is unlocked.</div>`);return}
+  RQA.v=!!store('rqadm');store('rqok',null);
+  if(r&&r.status==='pending'){card(`<div style="display:flex;align-items:center;gap:8px;font-weight:500">${svg('lock',18)} Request sent</div><div style="color:var(--tx2);margin:6px 0 12px">ID <b style="font-family:monospace">${E(rid)}</b> is waiting for approval. Sign-in stays locked until then.</div>${lt()}<div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="acre" style="${bt}">Check status</button><button class="btn" id="acnew" style="${bt};background:var(--bg);color:var(--tx)">Use another ID</button></div>`);box.querySelector('#acre').onclick=()=>accGate(c);box.querySelector('#acnew').onclick=()=>{store('rqid',null);accGate(c)};return}
+  const denied=r&&r.status==='denied';
+  card(`<div style="display:flex;align-items:center;gap:8px;font-weight:500">${svg('lock',18)} Google sign-in is locked</div><div style="color:var(--tx2);margin:6px 0 12px">${denied?'Your last request was declined. You can send a new one.':'Your account isn’t verified yet. Send a request with your ID and the reason you need access.'}</div><input id="rqi" maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Your ID (letters + numbers, max 10)" style="${IS};background:var(--bg);width:100%;margin-bottom:8px"><textarea id="rqr" maxlength="300" placeholder="Reason for access" style="width:100%;height:84px;border-radius:18px;border:0;background:var(--bg);color:var(--tx);padding:12px 16px;font:inherit;outline:none;resize:none;user-select:text;margin-bottom:8px"></textarea><button class="btn" id="rqs" style="width:100%;padding:12px">Send request</button>${lt()}`);
+  const b=box.querySelector('#rqs');
+  b.onclick=async()=>{
+    const id=nid(box.querySelector('#rqi').value),why=box.querySelector('#rqr').value.trim();
+    if(!IDRE.test(id))return toast('ID must mix letters and numbers (max 10 characters)');
+    if(why.length<3)return toast('Please write a reason');
+    b.disabled=true;b.style.opacity='.6';
+    try{
+      const ex=await RQ.get(id);
+      if(ex&&ex.dev&&ex.dev!==devId()){b.disabled=false;b.style.opacity='';return toast('This ID is already used on another device')}
+      if(!(ex&&ex.status==='approved'))await RQ.put(id,{id,reason:why,status:'pending',at:Date.now(),dev:devId()});
+      store('rqid',id);toast(ex&&ex.status==='approved'?'This ID is already approved':'Request sent');accGate(c)
+    }catch(e){b.disabled=false;b.style.opacity='';toast('Could not send: '+e.message)}};
+};
+IC.req='<path d="M12.65 10A5.99 5.99 0 0 0 7 6c-3.31 0-6 2.69-6 6s2.69 6 6 6a5.99 5.99 0 0 0 5.65-4H17v4h4v-4h2v-4H12.65zM7 14c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2z"/>';
+APPS.req={n:'Access Requests',c:'#e8710a',i:'req',r(el,inst){
+  let on=0,f='pending',L={},err='',last='';
+  const sha=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+  const lockUI=()=>{on=0;L={};last='';
+    el.innerHTML=hd('Access Requests')+`<div class="body" style="display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;gap:12px"><div style="color:var(--ac)">${svg('lock',44)}</div><div style="font-size:15px;color:var(--tx2)">Enter the admin password to manage access requests</div><input id="pw" type="password" autocomplete="off" placeholder="Password" style="${IS};flex:none;width:100%;max-width:280px;text-align:center"><button class="btn" id="go" style="width:100%;max-width:280px;padding:12px">Unlock</button></div>`;
+    const go=async()=>{if(!(window.crypto&&crypto.subtle))return toast('Needs a secure (https) page');const p=$('#pw',el);if(await sha(p.value)===ADMIN_SHA){store('rqadm',1);RQA.v=true;on=1;draw();load()}else{toast('Wrong password');p.value=''}};
+    $('#go',el).onclick=go;$('#pw',el).onkeydown=e=>{if(e.key==='Enter')go()}};
+  const draw=()=>{
+    const A=Object.entries(L).map(([k,v])=>Object.assign({},v,{id:k,at:Number(v&&v.at)||0})).sort((a,b)=>b.at-a.at),n=s=>A.filter(x=>x.status===s).length,V=A.filter(x=>x.status===f);
+    const sm='padding:8px 14px;font-size:13px;flex:1',sec=sm+';background:var(--bg);color:var(--tx)';
+    const acts=x=>x.status==='pending'?`<button class="btn" data-a="approved" data-id="${E(x.id)}" style="${sm}">Approve</button><button class="btn" data-a="denied" data-id="${E(x.id)}" style="${sec}">Deny</button>`:x.status==='approved'?`<button class="btn" data-a="denied" data-id="${E(x.id)}" style="${sec}">Revoke</button><button class="btn" data-del="${E(x.id)}" style="${sec}">Delete</button>`:`<button class="btn" data-a="approved" data-id="${E(x.id)}" style="${sm}">Approve</button><button class="btn" data-del="${E(x.id)}" style="${sec}">Delete</button>`;
+    el.innerHTML=hd(`<span>Access Requests</span><span style="display:flex;gap:8px"><button class="btn" id="rf" style="padding:6px 14px;font-size:13px;background:var(--sf);color:var(--tx)">Refresh</button><button class="btn" id="lk" style="padding:6px 14px;font-size:13px">Lock</button></span>`)
+    +(RQ.live?'':`<div style="margin:0 16px 10px;padding:10px 14px;border-radius:14px;background:var(--sf);font-size:12px;line-height:1.5;color:var(--tx2)">Local mode: requests are stored only on this device. Set <b>FB_URL</b> in the code to your Firebase database so requests from other users reach you.</div>`)
+    +`<div class="tabs">${['pending','approved','denied'].map(s=>`<button data-f="${s}" class="${s===f?'on':''}">${s[0].toUpperCase()+s.slice(1)} ${n(s)}</button>`).join('')}</div><div class="body">${err?`<p style="color:#d93025;text-align:center;font-size:13px">${E(err)}</p>`:''}${V.map(x=>`<div style="background:var(--sf);border-radius:18px;padding:14px 16px;margin-bottom:8px"><div style="display:flex;justify-content:space-between;align-items:baseline"><b style="font-family:monospace;font-size:17px;letter-spacing:1px;user-select:text">${E(x.id)}</b><small style="color:var(--tx2)">${x.at?E(new Date(x.at).toLocaleString([],{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})):''}</small></div><div style="font-size:14px;margin:8px 0 12px;color:var(--tx2);white-space:pre-wrap;word-break:break-word;user-select:text">${E(x.reason||'')}</div><div style="display:flex;gap:8px">${acts(x)}</div></div>`).join('')||`<p style="text-align:center;color:var(--tx2);margin-top:50px">No ${f} requests</p>`}</div>`;
+    $('#lk',el).onclick=lockUI;$('#rf',el).onclick=()=>load(1);
+    el.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{f=b.dataset.f;draw()});
+    el.querySelectorAll('[data-a]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await RQ.patch(b.dataset.id,{status:b.dataset.a,decided:Date.now()});toast(b.dataset.a==='approved'?'Access granted':'Access denied')}catch(e){toast('Failed: '+e.message)}load(1)});
+    el.querySelectorAll('[data-del]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await RQ.del(b.dataset.del);toast('Request deleted')}catch(e){toast('Failed: '+e.message)}load(1)});
+  };
+  const load=async force=>{let ne='',N=L;try{N=await RQ.all()}catch(e){ne='Could not load requests: '+e.message}
+    if(!el.isConnected||!on)return;const s=JSON.stringify(N)+ne;if(force||s!==last||ne!==err){last=s;L=N;err=ne;draw()}};
+  const t=setInterval(()=>{if(!el.isConnected)return clearInterval(t);if(on&&el.classList.contains('show'))load()},10000);
+  lockUI();
+}};
+/* ---- Daily usage limit: unverified = 30 min/day, verified/admin = unlimited ---- */
+const LIM=1800,fm=s=>{s=Math.max(0,s|0);return Math.floor(s/60)+':'+pad2(s%60)};
+const today=()=>new Date().toLocaleDateString('en-CA');
+const U=()=>{const u=store('use');return u&&u.d===today()?u:{d:today(),s:0}};
+const lt=()=>RQA.v?'':`<div style="color:var(--tx2);font-size:12px;margin-top:10px">Free time left today: ${fm(LIM-U().s)}</div>`;
+const shaH=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(x=>x.toString(16).padStart(2,'0')).join('');
+RQA.v=!!(store('rqadm')||store('rqok'));
+const rqVerify=async()=>{if(store('rqadm')){RQA.v=true;return}const id=store('rqid');if(!id){RQA.v=false;store('rqok',null);return}
+  try{const r=await RQ.get(id);RQA.v=!!(r&&r.status==='approved'&&(!r.dev||r.dev===devId()));store('rqok',RQA.v?Date.now():null)}catch(e){RQA.v=!!store('rqok')}};
+rqVerify();setInterval(rqVerify,300000);
+let lockOv=null;
+const hideLimit=()=>{if(lockOv){lockOv.remove();lockOv=null}RQA.cb=null};
+const showLimit=()=>{if(lockOv)return;const ov=document.createElement('div');ov.className='abs';ov.style.cssText='z-index:150;background:var(--bg);color:var(--tx);overflow:auto;padding:64px 20px 24px';
+  ov.innerHTML=`<div style="text-align:center;color:var(--ac)">${svg('lock',44)}</div><div style="font-size:22px;text-align:center;margin:10px 0 6px">Daily limit reached</div><div style="font-size:13.5px;color:var(--tx2);text-align:center;line-height:1.5;margin-bottom:16px">Unverified users get 30 minutes of usage per day. Your time resets at midnight. Get verified for unlimited use.</div><div id="acgate"></div><div style="text-align:center;margin-top:8px"><button id="adm" style="background:none;border:0;color:var(--tx2);font-size:12px;text-decoration:underline;cursor:pointer">Admin</button></div><div id="admrow" style="display:none;gap:8px;margin-top:8px"><input id="adp" type="password" autocomplete="off" placeholder="Admin password" style="${IS}"><button class="btn" id="adg" style="padding:8px 16px">Unlock</button></div>`;
+  ph.append(ov);lockOv=ov;RQA.cb=()=>{hideLimit();toast('Access approved. Usage is now unlimited')};
+  $('#adm',ov).onclick=()=>{$('#admrow',ov).style.display='flex';$('#adp',ov).focus()};
+  $('#adg',ov).onclick=async()=>{if(!(window.crypto&&crypto.subtle))return toast('Needs a secure (https) page');if(await shaH($('#adp',ov).value)===ADMIN_SHA){store('rqadm',1);RQA.v=true;hideLimit();toast('Admin unlocked')}else{toast('Wrong password');$('#adp',ov).value=''}};
+  accGate(ov)};
+setInterval(()=>{if(document.visibilityState!=='visible')return;if(RQA.v){if(lockOv)hideLimit();return}
+  const u=U();if(u.s<LIM){u.s++;store('use',u);if(u.s===LIM-300)toast('5 minutes of free time left today')}
+  if(u.s>=LIM)showLimit();else if(lockOv)hideLimit()},1000);
+ORDER.push('req');
 hg.innerHTML='';dock.innerHTML='';['calc','clock','notes','cal','weather','music','gal','play'].forEach(i=>hg.append(mk(i)));DOCK.forEach(i=>dock.append(mk(i)));fillDrawer('');
 document.addEventListener('keydown',e=>{if(e.key==='Escape')back()});
 </script>
